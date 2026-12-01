@@ -1,0 +1,8 @@
+{
+  "conv": "gin",
+  "pooling": "sum",
+  "hidden": 64,
+  "layers": 4,
+  "dropout": 0.1,
+  "lr": 0.001
+}
