@@ -21,7 +21,7 @@ python check_install.py                            # smoke test
 
 ```bash
 python run_experiments.py      # settings exploration -> results/runs.csv, curves.csv, splits.json, best_setting.json
-python make_dashboard_data.py  # final GNN + linear baseline + RDKit characteristics -> data/processed/molecules.csv
+python make_dashboard_data.py  # final GNN predictions for all molecules -> data/processed/molecules.csv
 streamlit run app.py           # dashboard
 ```
 
@@ -31,7 +31,7 @@ streamlit run app.py           # dashboard
 | `pipeline/model.py` | GNN: GCN or GIN layers, mean or sum pooling, linear head |
 | `pipeline/train.py` | training loop, best epoch chosen on validation MAE |
 | `results/` | all runs, learning curves, splits, selected setting, final model weights |
-| `data/processed/molecules.csv` | one row per molecule: measured log S, GNN / ESOL / linear predictions, split, characteristics |
+| `data/processed/molecules.csv` | one row per molecule: the original ESOL columns, the split, and the GNN prediction |
 
 ## Data
 

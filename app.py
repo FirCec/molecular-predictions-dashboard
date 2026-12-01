@@ -2,8 +2,8 @@
 Understanding Molecular Predictions - interactive dashboard (Task 1).
 
 Where does the GNN predict aqueous solubility well, and where does it make larger
-errors? Pages: Performance (overview -> patterns -> molecule), Molecule explorer,
-Model settings, Dataset.
+errors? Pages: Performance (overview -> patterns -> molecule), Model settings,
+Dataset (all molecules, select one to see it).
 The data comes from run_experiments.py and make_dashboard_data.py (no training here).
 Run with:  streamlit run app.py
 """
@@ -37,27 +37,23 @@ COLUMN_NAMES = {
     "Minimum Degree": "min_degree",
 }
 
-# The three models compared everywhere: prediction column and a fixed colour.
+# The two models compared everywhere: prediction column and a fixed colour.
 # Colours are validated for colour-vision deficiencies and kept the same on every page.
 MODELS = {
     "GNN": {"column": "logS_gnn", "color": "#00a888"},
     "ESOL formula": {"column": "logS_esol", "color": "#d28e05"},
-    "Linear (5 descriptors)": {"column": "logS_linear", "color": "#e24d8b"},
 }
 
-# Molecular characteristics the user can relate the error to.
+# Molecular characteristics the user can relate the error to: the descriptors of the ESOL CSV.
 CHARACTERISTICS = {
     "Molecular weight (g/mol)": "mol_weight",
-    "Heavy atoms": "heavy_atoms",
-    "Aromatic proportion (aromatic atoms / heavy atoms)": "aromatic_proportion",
-    "Halogen atoms (F, Cl, Br, I)": "halogens",
-    "N and O atoms": "n_and_o_atoms",
-    "H-bond donors": "h_bond_donors",
     "Rings": "n_rings",
+    "H-bond donors": "h_bond_donors",
     "Rotatable bonds": "n_rotatable_bonds",
     "Polar surface area (Å²)": "polar_surface_area",
-    "logP (Crippen, fat vs water preference)": "logp",
 }
+
+RING_FILTER = ["All", "0", "1", "2", "3 or more"]
 
 SUBSETS = {
     "Unseen molecules (validation + test)": ["validation", "test"],
@@ -68,7 +64,7 @@ SUBSETS = {
 }
 
 # Characteristics with few possible values: grouped as 0, 1, 2, 3+ instead of quartiles.
-SMALL_COUNTS = {"halogens", "n_rings", "h_bond_donors"}
+SMALL_COUNTS = {"n_rings", "h_bond_donors"}
 
 # Solubility bands (log S): same bands as the ESOL analysis of 19 Nov.
 BANDS = [-np.inf, -6, -2, 0, np.inf]
@@ -131,19 +127,12 @@ def apply_filters(df: pd.DataFrame) -> pd.DataFrame:
     )
     low, high = float(df["logS_measured"].min()), float(df["logS_measured"].max())
     band = st.sidebar.slider("Measured log S", low, high, (low, high), step=0.1, key="logs_range")
-    structure = st.sidebar.selectbox(
-        "Structure", ["All", "With an aromatic ring", "Without aromatic ring",
-                      "With halogen atoms", "Without halogen atoms"], key="structure",
-    )
+    rings = st.sidebar.selectbox("Number of rings", RING_FILTER, key="rings")
     mask = df["split"].isin(SUBSETS[subset]) & df["logS_measured"].between(*band)
-    if structure == "With an aromatic ring":
-        mask &= df["aromatic_atoms"] > 0
-    elif structure == "Without aromatic ring":
-        mask &= df["aromatic_atoms"] == 0
-    elif structure == "With halogen atoms":
-        mask &= df["halogens"] > 0
-    elif structure == "Without halogen atoms":
-        mask &= df["halogens"] == 0
+    if rings == "3 or more":
+        mask &= df["n_rings"] >= 3
+    elif rings != "All":
+        mask &= df["n_rings"] == int(rings)
     selected = df[mask]
     st.sidebar.metric("Selected molecules", f"{len(selected):,} / {len(df):,}")
     st.sidebar.caption("log S is the log10 of solubility in mol/L: "
@@ -218,7 +207,8 @@ def grouped_error_bars(table: pd.DataFrame, group_col: str, value: str, title: s
                            "<br>%{customdata[0]} molecules<extra></extra>"),
         ))
     fig.update_layout(barmode="group", bargap=0.25, bargroupgap=0.05,
-                      xaxis_title=x_title, yaxis_title=y_title)
+                      xaxis_title=x_title, yaxis_title=y_title,
+                      xaxis_type="category")  # "0", "1", "3+" are groups, not numbers
     if value == "signed":
         fig.add_hline(y=0, line=dict(color="#8a8984", width=1))
     return base_layout(fig, title)
@@ -243,7 +233,11 @@ def characteristic_groups(df: pd.DataFrame, column: str) -> pd.Series:
         labels = {0: "0", 1: "1", 2: "2", 3: "3+"}
         return pd.Categorical(capped.map(labels), categories=["0", "1", "2", "3+"], ordered=True)
     bins = pd.qcut(values, 4, duplicates="drop")
-    labels = [f"{iv.left:.1f} – {iv.right:.1f}" for iv in bins.cat.categories]
+    # Label each quartile by the smallest and largest value it really contains.
+    labels = []
+    for c in bins.cat.categories:
+        low, high = values[bins == c].min(), values[bins == c].max()
+        labels.append(f"{low:.0f}" if round(low) == round(high) else f"{low:.0f} – {high:.0f}")
     return bins.cat.rename_categories(labels)
 
 
@@ -278,13 +272,10 @@ def molecule_card(row: pd.Series) -> None:
         if abs(gnn_error) >= 0.1 else "The GNN prediction is **within 0.1 log units** of the measurement."
     )
     facts = pd.DataFrame({
-        "Characteristic": ["Molecular weight", "Heavy atoms", "Aromatic proportion", "Halogen atoms",
-                           "N and O atoms", "H-bond donors", "Rings", "Rotatable bonds",
-                           "Polar surface area", "logP (Crippen)"],
-        "Value": [f"{row['mol_weight']:.1f}", f"{row['heavy_atoms']:.0f}", f"{row['aromatic_proportion']:.2f}",
-                  f"{row['halogens']:.0f}", f"{row['n_and_o_atoms']:.0f}", f"{row['h_bond_donors']:.0f}",
-                  f"{row['n_rings']:.0f}", f"{row['n_rotatable_bonds']:.0f}",
-                  f"{row['polar_surface_area']:.1f}", f"{row['logp']:.2f}"],
+        "Characteristic (ESOL dataset)": ["Molecular weight (g/mol)", "Rings", "H-bond donors",
+                                          "Rotatable bonds", "Polar surface area (Å²)"],
+        "Value": [f"{row['mol_weight']:.1f}", f"{row['n_rings']:.0f}", f"{row['h_bond_donors']:.0f}",
+                  f"{row['n_rotatable_bonds']:.0f}", f"{row['polar_surface_area']:.1f}"],
     })
     st.dataframe(facts, hide_index=True, width="stretch")
 
@@ -305,7 +296,7 @@ def performance_page() -> None:
     df = apply_filters(df_all)
     st.title("Where does the model predict solubility well, and where does it fail?")
     st.markdown("Graph neural network (GNN) trained on the molecular graph, compared with the "
-                "2004 ESOL formula and a linear model on 5 descriptors, **on the same molecules**.")
+                "2004 ESOL formula **on the same molecules**.")
     if df.empty:
         st.warning("No molecule matches the filters.")
         return
@@ -408,49 +399,7 @@ def performance_page() -> None:
         if ev.selection.rows:
             st.session_state["selected_molecule"] = int(ranked.tail(8)[::-1].index[ev.selection.rows[0]])
     st.caption("A selected row opens in the details panel next to the parity plot (section 2) "
-               "and on the Molecule explorer page.")
-
-
-def explorer_page() -> None:
-    df_all = load_data(DATA_PATH)
-    df = apply_filters(df_all)
-    st.title("Molecule explorer")
-    st.markdown("All selected molecules, sorted by the size of the GNN error. "
-                "Select a row to see the molecule.")
-    order = df["error_gnn"].abs().sort_values(ascending=False).index
-    table = df.loc[order]
-    cols = ["name", "split", "logS_measured", "logS_gnn", "error_gnn", "logS_esol", "error_esol",
-            "logS_linear", "error_linear", "mol_weight", "heavy_atoms", "aromatic_proportion",
-            "halogens", "logp"]
-    c1, c2 = st.columns([3, 2])
-    with c1:
-        ev = st.dataframe(
-            table[cols], hide_index=True, height=640, on_select="rerun",
-            selection_mode="single-row", key="explorer_table",
-            column_config={
-                "name": "Molecule", "split": "Set",
-                "logS_measured": st.column_config.NumberColumn("Measured", format="%.2f"),
-                "logS_gnn": st.column_config.NumberColumn("GNN", format="%.2f"),
-                "error_gnn": st.column_config.NumberColumn("GNN error", format="%+.2f"),
-                "logS_esol": st.column_config.NumberColumn("ESOL", format="%.2f"),
-                "error_esol": st.column_config.NumberColumn("ESOL error", format="%+.2f"),
-                "logS_linear": st.column_config.NumberColumn("Linear", format="%.2f"),
-                "error_linear": st.column_config.NumberColumn("Linear error", format="%+.2f"),
-                "mol_weight": st.column_config.NumberColumn("Mol. weight", format="%.0f"),
-                "heavy_atoms": "Heavy atoms",
-                "aromatic_proportion": st.column_config.NumberColumn("Aromatic prop.", format="%.2f"),
-                "halogens": "Halogens",
-                "logp": st.column_config.NumberColumn("logP", format="%.2f"),
-            },
-        )
-        if ev.selection.rows:
-            st.session_state["selected_molecule"] = int(table.index[ev.selection.rows[0]])
-    with c2:
-        selected = st.session_state.get("selected_molecule")
-        if selected is not None and selected in df_all.index:
-            molecule_card(df_all.loc[selected])
-        else:
-            st.info("Select a row to see the molecule.")
+               "and on the Dataset page.")
 
 
 def settings_page() -> None:
@@ -554,9 +503,37 @@ def dataset_page() -> None:
     df_all = load_data(DATA_PATH)
     df = apply_filters(df_all)
     st.title("The ESOL dataset")
-    st.markdown(f"{len(df):,} selected molecules, with predictions and RDKit characteristics. "
-                "Click a column header to sort.")
-    st.dataframe(df.drop(columns=["band"]), width="stretch", height=640, hide_index=True)
+    st.markdown(f"{len(df):,} selected molecules, sorted by the size of the GNN error. "
+                "Click a column header to sort, select a row to see the molecule.")
+    table = df.loc[df["error_gnn"].abs().sort_values(ascending=False).index]
+    cols = ["name", "split", "logS_measured", "logS_gnn", "error_gnn", "logS_esol", "error_esol",
+            "mol_weight", "n_rings", "h_bond_donors", "n_rotatable_bonds", "polar_surface_area"]
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        ev = st.dataframe(
+            table[cols], hide_index=True, height=640, on_select="rerun",
+            selection_mode="single-row", key="dataset_table",
+            column_config={
+                "name": "Molecule", "split": "Set",
+                "logS_measured": st.column_config.NumberColumn("Measured log S", format="%.2f"),
+                "logS_gnn": st.column_config.NumberColumn("GNN", format="%.2f"),
+                "error_gnn": st.column_config.NumberColumn("GNN error", format="%+.2f"),
+                "logS_esol": st.column_config.NumberColumn("ESOL", format="%.2f"),
+                "error_esol": st.column_config.NumberColumn("ESOL error", format="%+.2f"),
+                "mol_weight": st.column_config.NumberColumn("Mol. weight", format="%.0f"),
+                "n_rings": "Rings", "h_bond_donors": "H-bond donors",
+                "n_rotatable_bonds": "Rotatable bonds",
+                "polar_surface_area": st.column_config.NumberColumn("Polar surface area", format="%.1f"),
+            },
+        )
+        if ev.selection.rows:
+            st.session_state["selected_molecule"] = int(table.index[ev.selection.rows[0]])
+    with c2:
+        selected = st.session_state.get("selected_molecule")
+        if selected is not None and selected in df_all.index:
+            molecule_card(df_all.loc[selected])
+        else:
+            st.info("Select a row to see the molecule.")
 
 
 # --- App ----------------------------------------------------------------------
@@ -564,7 +541,6 @@ def dataset_page() -> None:
 st.set_page_config(page_title="Understanding Molecular Predictions", layout="wide")
 page = st.navigation([
     st.Page(performance_page, title="Performance", icon=":material/insights:", default=True),
-    st.Page(explorer_page, title="Molecule explorer", icon=":material/science:", url_path="molecules"),
     st.Page(settings_page, title="Model settings", icon=":material/tune:", url_path="settings"),
     st.Page(dataset_page, title="Dataset", icon=":material/table_chart:", url_path="dataset"),
 ])
