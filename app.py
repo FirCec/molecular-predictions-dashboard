@@ -317,7 +317,7 @@ def setting_label(row: pd.Series, base: dict) -> str:
 
 
 def settings_page() -> None:
-    select_molecules(load_data(DATA_PATH))
+    #select_molecules(load_data(DATA_PATH))
     runs, final_curve, best = load_runs()
     st.title("Model and settings")
 
